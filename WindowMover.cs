@@ -36,7 +36,7 @@ internal static class WindowMover
             var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
             GetWindowPlacement(hwnd, ref wp);
             RECT normal = WorkspaceToScreen(wp.rcNormalPosition, src);
-            RECT mapped = MapRect(normal, src.rcWork, tgt.rcWork, scale);
+            RECT mapped = MapNormal(hwnd, normal, targetMon, tgt.rcWork);
             wp.rcNormalPosition = ScreenToWorkspace(mapped, tgt);
             wp.showCmd = SW_SHOWMAXIMIZED;
             wp.flags = 0;
@@ -79,7 +79,7 @@ internal static class WindowMover
         else
         {
             GetWindowRect(hwnd, out RECT r);
-            RECT mapped = MapRect(r, src.rcWork, tgt.rcWork, scale);
+            RECT mapped = MapWindow(hwnd, r, curMon, targetMon, src.rcWork, tgt.rcWork, scale);
             const uint flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
             // 1. If it needs to shrink, do it while still on the source monitor (in source pixels):
             //    a window bigger than the target would otherwise still count as on the source.
@@ -175,10 +175,9 @@ internal static class WindowMover
         IntPtr curMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         var src = MonitorInfo(curMon);
         var tgt = MonitorInfo(targetMon);
-        double scale = MonitorDpi(targetMon) / (double)MonitorDpi(curMon);
         bool max = (wp.flags & WPF_RESTORETOMAXIMIZED) != 0;
         RECT normal = WorkspaceToScreen(wp.rcNormalPosition, src);
-        RECT mapped = MapRect(normal, src.rcWork, tgt.rcWork, scale);
+        RECT mapped = MapNormal(hwnd, normal, targetMon, tgt.rcWork);
         if (!max && NearFull(normal, src.rcWork))
         {
             // Screen-sized normal window: bring it back maximized, with a 75% restore-down size.
@@ -235,14 +234,59 @@ internal static class WindowMover
     /// 1 = proportional). Set from config.</summary>
     public static double VerticalShrinkShare { get; set; } = 0.2;
 
+    /// <summary>The last move of a window: where it came from and the rect we gave it.</summary>
+    readonly record struct LastMove(IntPtr FromMon, RECT From, IntPtr ToMon, RECT To);
+    static readonly Dictionary<IntPtr, LastMove> _lastMoves = new();
+
+    /// <summary>MapRect, except that a window going back to the monitor it came from gets its old size
+    /// back if nobody resized it since. Fitting a wide window to a narrow monitor loses its width, so
+    /// scaling the fitted size back up would leave it smaller after every round trip.</summary>
+    static RECT MapWindow(IntPtr hwnd, RECT r, IntPtr srcMon, IntPtr tgtMon, RECT srcWork, RECT tgtWork, double scale)
+    {
+        RECT mapped = MapRect(r, srcWork, tgtWork, scale);
+        if (_lastMoves.TryGetValue(hwnd, out var last) && last.FromMon == tgtMon && last.ToMon == srcMon
+            && Math.Abs(r.Width - last.To.Width) <= 4 && Math.Abs(r.Height - last.To.Height) <= 4
+            && last.From.Width <= tgtWork.Width && last.From.Height <= tgtWork.Height)
+        {
+            // Not dragged since: the old position too. Dragged: the old size around the mapped center.
+            bool still = Math.Abs(r.Left - last.To.Left) <= 4 && Math.Abs(r.Top - last.To.Top) <= 4;
+            int w = last.From.Width, h = last.From.Height;
+            int left = still ? last.From.Left : mapped.Left + (mapped.Width - w) / 2;
+            int top = still ? last.From.Top : mapped.Top + (mapped.Height - h) / 2;
+            left = Math.Clamp(left, tgtWork.Left, tgtWork.Right - w);
+            top = Math.Clamp(top, tgtWork.Top, tgtWork.Bottom - h);
+            mapped = new RECT(left, top, left + w, top + h);
+        }
+        foreach (var gone in _lastMoves.Keys.Where(k => !IsWindow(k)).ToList()) _lastMoves.Remove(gone);
+        _lastMoves[hwnd] = new LastMove(srcMon, r, tgtMon, mapped);
+        return mapped;
+    }
+
+    /// <summary>MapWindow for a saved restore rect, scaled from the monitor the rect itself is on. That can differ
+    /// from the window's: after RestoreOnto an app may come back maximized on the old monitor with its
+    /// restore rect already on the target, and scaling that again would leave a small box.</summary>
+    static RECT MapNormal(IntPtr hwnd, RECT normal, IntPtr targetMon, RECT tgtWork)
+    {
+        IntPtr mon = MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST);
+        if (mon == targetMon) return normal;
+        double scale = MonitorDpi(targetMon) / (double)MonitorDpi(mon);
+        return MapWindow(hwnd, normal, mon, targetMon, MonitorInfo(mon).rcWork, tgtWork, scale);
+    }
+
     /// <summary>Target rect: same on-screen (DPI-adjusted) size; if too wide for the target, width
-    /// shrinks to fit and height shrinks only by VerticalShrinkShare of that; never taller than the
-    /// work area. Center keeps the same relative spot, clamped inside the target work area.</summary>
+    /// shrinks to fit and height shrinks only by VerticalShrinkShare of that, but keeps at least the
+    /// share of the work area height it had; never taller than the work area. Center keeps the same relative spot, clamped inside the target work area.</summary>
     static RECT MapRect(RECT r, RECT srcWork, RECT tgtWork, double scale)
     {
         // A window filling (nearly) the whole work area - e.g. Edge restoring a "maximized-sized"
         // normal window - should fill the target work area too.
         if (r.Width >= srcWork.Width * 0.95 && r.Height >= srcWork.Height * 0.95)
+            return tgtWork;
+
+        // Already the size of the target work area: the app reused a size saved on that monitor (Chrome
+        // does this for new windows). Scaling it down again would leave a small box.
+        if (scale < 1 && Math.Abs(r.Width - tgtWork.Width) <= tgtWork.Width * 0.05
+            && Math.Abs(r.Height - tgtWork.Height) <= tgtWork.Height * 0.05)
             return tgtWork;
 
         double dw = r.Width * scale, dh = r.Height * scale;
@@ -252,6 +296,7 @@ internal static class WindowMover
             double k = tgtWork.Width / dw;
             dw = tgtWork.Width;
             dh *= 1 - (1 - k) * Math.Clamp(VerticalShrinkShare, 0, 1);
+            dh = Math.Max(dh, (double)r.Height / srcWork.Height * tgtWork.Height);
         }
         int w = (int)Math.Round(dw);
         int h = Math.Min((int)Math.Round(dh), tgtWork.Height);

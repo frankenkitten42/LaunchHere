@@ -414,6 +414,50 @@ internal static class SelfTest
             if (!inside) failures++;
             log.Info($"selftest wide {ww}x{wh} inside {twa}: {(inside ? "PASS" : "FAIL")} rect={wr}");
         }
+        // There and back: a window that had to shrink gets its original rect back (2880x1548 used to return as 2048x1459).
+        var wk0 = screens[0].WorkingArea;
+        var wk1 = screens[1].WorkingArea;
+        void Check(string name, bool ok)
+        {
+            GetWindowRect(h, out RECT cr);
+            if (!ok) failures++;
+            log.Info($"selftest {name}: {(ok ? "PASS" : "FAIL")} rect={cr}");
+        }
+        int rw = wk0.Width * 3 / 4, rh = wk0.Height * 3 / 4;
+        SetRect(wk0.Left + 200, wk0.Top + 150, rw, rh);
+        GetWindowRect(h, out RECT orig);
+        for (int trip = 1; trip <= 2; trip++)
+        {
+            Step($"round trip {trip} out", screens[1], false);
+            GetWindowRect(h, out RECT side);
+            Check($"round trip {trip} keeps its share of the height", side.Height >= wk1.Height * 0.75 - 2);
+            Step($"round trip {trip} back", screens[0], false);
+            GetWindowRect(h, out RECT back);
+            Check($"round trip {trip} same rect", Math.Abs(back.Left - orig.Left) <= 2 && Math.Abs(back.Top - orig.Top) <= 2
+                && Math.Abs(back.Width - orig.Width) <= 2 && Math.Abs(back.Height - orig.Height) <= 2);
+        }
+        // Chrome-style: opens on monitor 0 with a size saved on monitor 1. Must not be scaled down again.
+        if (wk1.Width < wk0.Width * 0.9 && wk1.Height < wk0.Height * 0.9)
+        {
+            SetRect(wk0.Left + 100, wk0.Top + 20, wk1.Width, wk1.Height + 2);
+            Step("target-sized 0->1", screens[1], false);
+            GetWindowRect(h, out RECT ts);
+            Check("target-sized not shrunk", ts.Width >= wk1.Width * 0.95 && ts.Height >= wk1.Height * 0.95);
+        }
+        // Maximized on monitor 0 while its restore-down rect is already on monitor 1 (RestoreOnto had set it, but
+        // the app came back on the old monitor): that rect must not be scaled a second time.
+        SetRect(wk1.Left + 40, wk1.Top + 60, 1000, 900);
+        form.WindowState = FormWindowState.Maximized; Application.DoEvents();
+        SetWindowPos(h, IntPtr.Zero, wk0.Left - 13, wk0.Top - 13, wk0.Width + 26, wk0.Height + 26, SWP_NOZORDER | SWP_NOACTIVATE);
+        Application.DoEvents();
+        var np = new WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<WINDOWPLACEMENT>() };
+        GetWindowPlacement(h, ref np);
+        log.Info($"selftest restore-down on target: setup zoomed={IsZoomed(h)} normal={np.rcNormalPosition}");
+        Step("restore-down on target 0->1", screens[1], false);
+        GetWindowPlacement(h, ref np);
+        Check($"restore-down on target not scaled twice ({np.rcNormalPosition})", IsZoomed(h)
+            && Math.Abs(np.rcNormalPosition.Width - 1000) <= 2 && Math.Abs(np.rcNormalPosition.Height - 900) <= 2);
+        form.WindowState = FormWindowState.Normal; Application.DoEvents();
         // Edge-style: a normal (not maximized) window covering the whole work area.
         var w0 = screens[0].WorkingArea;
         SetRect(w0.Left, w0.Top, w0.Width, w0.Height);

@@ -1,6 +1,6 @@
 # LaunchHere
 
-> **⚠️ Beta release (v0.2.1-beta).** LaunchHere works in day-to-day use but is still being tested. Expect rough edges and some apps that don't behave (see [Known limitations](#known-limitations)). Bug reports are welcome: use **Report a problem...** in the tray menu (see [Reporting a problem](#reporting-a-problem)).
+> **⚠️ Beta release (v0.2.2-beta).** LaunchHere works in day-to-day use but is still being tested. Expect rough edges and some apps that don't behave (see [Known limitations](#known-limitations)). Bug reports are welcome: use **Report a problem...** in the tray menu (see [Reporting a problem](#reporting-a-problem)).
 
 A small Windows tray app for multi-monitor setups: **apps open on the monitor where you clicked to launch them.**
 
@@ -111,7 +111,7 @@ It is created with defaults on first run:
 | `SameAppGraceMs` | After the first window is moved, further new windows from the same app are moved too for this long (splash screen, then main window). |
 | `ActivationCancelMs` | If an already-open window comes to the front within this time, the click was a switch, not a launch: stop waiting for a new window (and, with `MoveOpenWindows`, bring that window over). |
 | `RecheckDelaysMs` | When (ms after the move) to check again for apps that move themselves back. |
-| `VerticalShrinkShare` | When a window is too wide for the target monitor, how much of the width reduction is also applied to the height (0 = keep height, 1 = proportional). |
+| `VerticalShrinkShare` | When a window is too wide for the target monitor, how much of the width reduction is also applied to the height (0 = keep height, 1 = proportional). The window always keeps at least the share of the screen height it had. |
 | `VerboseLog` | Write every window LaunchHere looks at to `launch-here.log` (replaces `DebugLog` from 0.1.3 and earlier). |
 
 Use **Reload config.json** in the tray menu after editing the file by hand.

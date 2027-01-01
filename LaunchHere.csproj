@@ -12,7 +12,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>LaunchHere</AssemblyName>
     <RootNamespace>LaunchHere</RootNamespace>
-    <Version>0.2.1-beta</Version>
+    <Version>0.2.2-beta</Version>
     <!-- Keep the git commit hash out of the product version ("0.1.0-beta", not "0.1.0-beta+<hash>"). -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- WPF0001: ThemeMode (the Fluent theme switch) is marked experimental in .NET 10. -->
@@ -24,6 +24,13 @@
   <PropertyGroup Condition="'$(TestHooks)' == 'true'">
     <DefineConstants>$(DefineConstants);TEST_HOOKS</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- tools\ holds separate helper projects (icon generator, release signing): not part of the app. -->
+    <Compile Remove="tools\**" />
+    <Page Remove="tools\**" />
+    <None Remove="tools\**" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- WinForms and WPF share type names (Button, MessageBox...): import WinForms per file instead. -->
